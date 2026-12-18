@@ -10,6 +10,7 @@
 //2026/12/19  00:54  真机 95 项全空填充；响应 cookie 是不透明令牌非键值对 → 诊断脱敏；加同广告位跳过/单轮3广告位/全空冷却30分钟
 //2026/12/19  01:01  原生能播广告 → 脚本请求差异；模板深拷贝不污染存档，同广告位 A/B 原样重放 vs 现逻辑
 //2026/12/19  01:06  A/B 均空填充 → 差异不在 body；广告请求改 opts.policy=direct 直连测试出口
+//2026/12/19  01:15  直连亦空、捕获头无签名类字段 → 加模板结构诊断（字段名+长度）查 one-time 字段
 /*
 @Name：QQ音乐 广告任务专用
 @说明：只跑广告任务（看视频得金币 / 翻倍 / 翻卡 / 限时下载等 1003/8003 类型），
@@ -463,6 +464,13 @@ async function getAdToken(data, config) {
             body.msg_ad_req_info.custom_param = JSON.stringify({ pkg_name_resources: "", source_id: source, ad_purchase_info: "" });
             if (tpl.resp_cookie) body.cookie = tpl.resp_cookie;
             adCookie = mergeCookie(mergeCookie(data.cookie || "", saved.cookie || {}), tpl.cookie || {});
+        }
+        if (variant === variants[0]) {
+            const shape = function (o) { return o && typeof o === "object" ? Object.keys(o).map(function (k) { const v = o[k]; return k + ":" + (v === null ? "null" : Array.isArray(v) ? "arr" + v.length : typeof v === "object" ? "obj" : typeof v + (typeof v === "string" ? v.length : "")); }).join(",") : "无"; };
+            qlog("广告", "模板结构 top[" + shape(body) + "]");
+            qlog("广告", "模板结构 ad_req[" + shape(body.msg_ad_req_info) + "]");
+            qlog("广告", "模板结构 phone[" + shape(body.msg_phone_info) + "] user[" + shape(body.user_info) + "]");
+            qlog("广告", "模板字段 time位数 " + String(body.time).length + "，seq长度 " + String(body.seq || "").length + "，cookie长度 " + String(body.cookie || "").length + "，custom_param " + String(body.msg_ad_req_info && body.msg_ad_req_info.custom_param || "").slice(0, 120));
         }
         const response = await fetchJSON(AD, body, adCookie, tpl.headers);
         qlog("广告", "请求身份：" + variant + "+直连，" + (tpl.headers ? "已捕获原生头[" + Object.keys(tpl.headers).join(",") + "]" : "内置原生头") + "，广告位 " + config.channel + "，模板：" + (perChannel ? "同广告位" : "通用（非同广告位捕获）"));
