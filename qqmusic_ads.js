@@ -9,6 +9,7 @@
 //2026/12/19  00:47  真机 302004 任务广告位 qz_gdt header/body 均无 → 加响应 cookie 诊断
 //2026/12/19  00:54  真机 95 项全空填充；响应 cookie 是不透明令牌非键值对 → 诊断脱敏；加同广告位跳过/单轮3广告位/全空冷却30分钟
 //2026/12/19  01:01  原生能播广告 → 脚本请求差异；模板深拷贝不污染存档，同广告位 A/B 原样重放 vs 现逻辑
+//2026/12/19  01:06  A/B 均空填充 → 差异不在 body；广告请求改 opts.policy=direct 直连测试出口
 /*
 @Name：QQ音乐 广告任务专用
 @说明：只跑广告任务（看视频得金币 / 翻倍 / 翻卡 / 限时下载等 1003/8003 类型），
@@ -219,7 +220,7 @@ function fetchJSON(url, body, cookie, extraHeaders) {
         method: "POST",
         headers,
         body: typeof body === "string" ? body : JSON.stringify(body),
-        opts: { hints: false, redirection: true }
+        opts: url === AD ? { hints: false, redirection: true, policy: "direct" } : { hints: false, redirection: true }
     }).then(response => {
         if (!response || response.statusCode < 200 || response.statusCode >= 300) throw new Error("HTTP " + (response && response.statusCode || "未知") + ((response && response.body) ? " " + String(response.body).slice(0, 180).replace(/\s+/g, " ") : ""));
         try {
@@ -464,7 +465,7 @@ async function getAdToken(data, config) {
             adCookie = mergeCookie(mergeCookie(data.cookie || "", saved.cookie || {}), tpl.cookie || {});
         }
         const response = await fetchJSON(AD, body, adCookie, tpl.headers);
-        qlog("广告", "请求身份：" + variant + "，" + (tpl.headers ? "已捕获原生头" : "内置原生头") + "，广告位 " + config.channel + "，模板：" + (perChannel ? "同广告位" : "通用（非同广告位捕获）"));
+        qlog("广告", "请求身份：" + variant + "+直连，" + (tpl.headers ? "已捕获原生头[" + Object.keys(tpl.headers).join(",") + "]" : "内置原生头") + "，广告位 " + config.channel + "，模板：" + (perChannel ? "同广告位" : "通用（非同广告位捕获）"));
         if (response.cookie) {
             qlog("广告", "响应 cookie 含 qz_gdt：" + (String(response.cookie).indexOf("qz_gdt") !== -1 ? "有" : "无") + "，长度 " + String(response.cookie).length);
             tpl.resp_cookie = response.cookie;
