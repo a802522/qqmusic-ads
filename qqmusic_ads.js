@@ -11,6 +11,7 @@
 //2026/12/19  01:01  原生能播广告 → 脚本请求差异；模板深拷贝不污染存档，同广告位 A/B 原样重放 vs 现逻辑
 //2026/12/19  01:06  A/B 均空填充 → 差异不在 body；广告请求改 opts.policy=direct 直连测试出口
 //2026/12/19  01:15  直连亦空、捕获头无签名类字段 → 加模板结构诊断（字段名+长度）查 one-time 字段
+//2026/12/19  01:25  模板含 ad_user_info 加密串+cid/seq，疑签名绑 seq/time → 加纯原样档一字段不改
 /*
 @Name：QQ音乐 广告任务专用
 @说明：只跑广告任务（看视频得金币 / 翻倍 / 翻卡 / 限时下载等 1003/8003 类型），
@@ -447,15 +448,17 @@ async function getAdToken(data, config) {
     const defaultSources = { "302004": 10010, "302017": 4001101, "302035": 10010, "302055": 3001101 };
     const source = config.source || defaultSources[config.channel] || null;
     // A/B：同广告位先原样重放捕获请求（只刷新 time/seq），空填充再走现逻辑，定位请求差异
-    const variants = perChannel ? ["原样重放", "现逻辑"] : ["现逻辑"];
+    const variants = perChannel ? ["纯原样", "原样重放", "现逻辑"] : ["现逻辑"];
     let lastDetail = "";
     for (const variant of variants) {
         const body = JSON.parse(JSON.stringify(tpl.body));
-        body.last_pull_time = body.time || Date.now();
-        body.time = Date.now();
-        body.seq = Array.from({ length: 32 }, () => "0123456789abcdef"[Math.floor(Math.random() * 16)]).join("");
+        if (variant !== "纯原样") {
+            body.last_pull_time = body.time || Date.now();
+            body.time = Date.now();
+            body.seq = Array.from({ length: 32 }, () => "0123456789abcdef"[Math.floor(Math.random() * 16)]).join("");
+        }
         let adCookie;
-        if (variant === "原样重放") {
+        if (variant !== "现逻辑") {
             adCookie = mergeCookie("", tpl.cookie || {});
         } else {
             if (!body.user_info) body.user_info = {};
