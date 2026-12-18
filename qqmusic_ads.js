@@ -13,6 +13,7 @@
 //2026/12/19  01:15  直连亦空、捕获头无签名类字段 → 加模板结构诊断（字段名+长度）查 one-time 字段
 //2026/12/19  01:25  模板含 ad_user_info 加密串+cid/seq，疑签名绑 seq/time → 加纯原样档一字段不改
 //2026/12/19  01:37  纯原样 302004 取牌成功x11 定案签名绑 seq/time；收尾只留纯原样+无同广告位模板跳过，上报错误带 msg
+//2026/12/19  02:23  302114 取牌成功奖励66，上报 100024 参数校验不通过-1 → 加原生上报字段诊断
 /*
 @Name：QQ音乐 广告任务专用
 @说明：只跑广告任务（看视频得金币 / 翻倍 / 翻卡 / 限时下载等 1003/8003 类型），
@@ -177,6 +178,9 @@ async function capture() {
             param: video.param,
             captured_at: Date.now()
         };
+        const ext = video.param.actDataExt || {};
+        qlog("原生上报", "param字段[" + Object.keys(video.param).join(",") + "] actData=" + video.param.actData + " fromID=" + video.param.fromID + " taskID=" + video.param.taskID);
+        qlog("原生上报", "actDataExt " + Object.keys(ext).map(function (k) { const v = ext[k]; return k + ":" + typeof v + (typeof v === "string" ? v.length : "=" + v); }).join(","));
         const encoded = JSON.stringify(item.param);
         if (!queue.some(x => JSON.stringify(x.param) === encoded)) {
             queue.push(item);
