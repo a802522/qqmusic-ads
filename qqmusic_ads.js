@@ -627,6 +627,7 @@ async function run() {
                         break;   // 该广告位无填充 → 换下一个任务
                     }
                     stats.fail++;
+                    if (/100024|100028/.test(text)) emptyChannels[cfg0.channel] = true;   // 上报参数校验失败：本轮停打该广告位，防烧模板
                     qlog("广告失败", (task.Name || task.ID) + "：" + text);
                     break;
                 }
