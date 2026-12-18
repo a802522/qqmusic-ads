@@ -1,0 +1,5 @@
+; QQ音乐广告任务专用 - 凭证/广告模板捕获
+hostname = u6.y.qq.com, tmead.y.qq.com
+
+^https:\/\/u6\.y\.qq\.com\/cgi-bin\/musics\.fcg\?.*_webcgikey=(?:GetSignInSummary|TaskActDataReport|GetSignInCalendar).* url script-request-body https://raw.githubusercontent.com/a802522/qqmusic-ads/main/qqmusic_ads.js
+^https:\/\/tmead\.y\.qq\.com\/maproxy\/getInfo url script-request-body https://raw.githubusercontent.com/a802522/qqmusic-ads/main/qqmusic_ads.js
