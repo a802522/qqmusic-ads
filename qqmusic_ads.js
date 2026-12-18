@@ -6,6 +6,7 @@
 //2026/12/19  00:31  真机 qz_gdt：无（请求头 cookie 里没有）→ 改查 body.cookie 并合并，弹窗分报 header/body
 //2026/12/19  00:37  模板按广告位分存，取广告优先同广告位模板；弹窗报捕获广告位号
 //2026/12/19  00:41  弹窗非即时（60 秒节流致错位）→ 改内容变化才弹，弹窗带捕获时刻
+//2026/12/19  00:47  真机 302004 任务广告位 qz_gdt header/body 均无 → 加响应 cookie 诊断
 /*
 @Name：QQ音乐 广告任务专用
 @说明：只跑广告任务（看视频得金币 / 翻倍 / 翻卡 / 限时下载等 1003/8003 类型），
@@ -451,6 +452,8 @@ async function getAdToken(data, config) {
     const response = await fetchJSON(AD, body, adCookie, tpl.headers);
     qlog("广告", "请求身份：" + (tpl.headers ? "已捕获原生头" : "内置原生头") + "，广告位 " + config.channel + "，模板：" + (perChannel ? "同广告位" : "通用（非同广告位捕获）") + "，cookie 含 qz_gdt：" + (/(^|;\s*)qz_gdt=/.test(adCookie) ? "有" : "无"));
     if (response.cookie) {
+        const respCookie = cookieStringMap(response.cookie);
+        qlog("广告", "响应 cookie 含 qz_gdt：" + (respCookie.qz_gdt ? "有" : "无") + "，键名[" + Object.keys(respCookie).join(",") + "]");
         tpl.body.cookie = response.cookie;
         if (perChannel) saved.templates[config.channel] = tpl;
         else saved.body.cookie = response.cookie;
