@@ -12,6 +12,7 @@
 //2026/12/19  01:06  A/B 均空填充 → 差异不在 body；广告请求改 opts.policy=direct 直连测试出口
 //2026/12/19  01:15  直连亦空、捕获头无签名类字段 → 加模板结构诊断（字段名+长度）查 one-time 字段
 //2026/12/19  01:25  模板含 ad_user_info 加密串+cid/seq，疑签名绑 seq/time → 加纯原样档一字段不改
+//2026/12/19  01:37  纯原样 302004 取牌成功x11 定案签名绑 seq/time；收尾只留纯原样+无同广告位模板跳过，上报错误带 msg
 /*
 @Name：QQ音乐 广告任务专用
 @说明：只跑广告任务（看视频得金币 / 翻倍 / 翻卡 / 限时下载等 1003/8003 类型），
@@ -444,11 +445,12 @@ async function getAdToken(data, config) {
     if (!saved || !saved.body) throw new Error("缺少广告模板，请先打开一次视频任务页");
     // 优先用同广告位捕获的模板；没有才退回最近一次捕获的通用模板（准确性打折，日志会标明）
     const perChannel = saved.templates && saved.templates[config.channel];
-    const tpl = perChannel || saved;
+    if (!perChannel) throw new Error("无同广告位模板，跳过广告位 " + config.channel);
+    const tpl = perChannel;
     const defaultSources = { "302004": 10010, "302017": 4001101, "302035": 10010, "302055": 3001101 };
     const source = config.source || defaultSources[config.channel] || null;
     // A/B：同广告位先原样重放捕获请求（只刷新 time/seq），空填充再走现逻辑，定位请求差异
-    const variants = perChannel ? ["纯原样", "原样重放", "现逻辑"] : ["现逻辑"];
+    const variants = ["纯原样"];   // 签名绑 seq/time，改任何字段都空填充（2026-12-19 真机定案）
     let lastDetail = "";
     for (const variant of variants) {
         const body = JSON.parse(JSON.stringify(tpl.body));
@@ -467,13 +469,6 @@ async function getAdToken(data, config) {
             body.msg_ad_req_info.custom_param = JSON.stringify({ pkg_name_resources: "", source_id: source, ad_purchase_info: "" });
             if (tpl.resp_cookie) body.cookie = tpl.resp_cookie;
             adCookie = mergeCookie(mergeCookie(data.cookie || "", saved.cookie || {}), tpl.cookie || {});
-        }
-        if (variant === variants[0]) {
-            const shape = function (o) { return o && typeof o === "object" ? Object.keys(o).map(function (k) { const v = o[k]; return k + ":" + (v === null ? "null" : Array.isArray(v) ? "arr" + v.length : typeof v === "object" ? "obj" : typeof v + (typeof v === "string" ? v.length : "")); }).join(",") : "无"; };
-            qlog("广告", "模板结构 top[" + shape(body) + "]");
-            qlog("广告", "模板结构 ad_req[" + shape(body.msg_ad_req_info) + "]");
-            qlog("广告", "模板结构 phone[" + shape(body.msg_phone_info) + "] user[" + shape(body.user_info) + "]");
-            qlog("广告", "模板字段 time位数 " + String(body.time).length + "，seq长度 " + String(body.seq || "").length + "，cookie长度 " + String(body.cookie || "").length + "，custom_param " + String(body.msg_ad_req_info && body.msg_ad_req_info.custom_param || "").slice(0, 120));
         }
         const response = await fetchJSON(AD, body, adCookie, tpl.headers);
         qlog("广告", "请求身份：" + variant + "+直连，" + (tpl.headers ? "已捕获原生头[" + Object.keys(tpl.headers).join(",") + "]" : "内置原生头") + "，广告位 " + config.channel + "，模板：" + (perChannel ? "同广告位" : "通用（非同广告位捕获）"));
@@ -512,7 +507,11 @@ async function getAdToken(data, config) {
 function taskResult(response) {
     const req = response && response.req_0;
     const result = req && req.data;
-    if (!response || response.code !== 0 || !req || req.code !== 0 || !result || result.retCode !== 0) throw new Error("任务接口 code=" + (req ? req.code : response && response.code) + " ret=" + (result && result.retCode));
+    if (!response || response.code !== 0 || !req || req.code !== 0 || !result || result.retCode !== 0) {
+        const msg = result && (result.retMsg || result.msg || result.errMsg || result.message) || req && req.msg || "";
+        const keys = result ? Object.keys(result).join(",") : "";
+        throw new Error("任务接口 code=" + (req ? req.code : response && response.code) + " ret=" + (result && result.retCode) + (msg ? " msg=" + msg : "") + (keys ? " 字段[" + keys + "]" : ""));
+    }
     return result;
 }
 
@@ -557,7 +556,7 @@ async function runVideo(data, task) {
         if (ad.gold) extra.RewardGold = String(ad.gold);
     }
     const outcome = await reportTask(data, task, extra);
-    qlog("广告", (task.Name || task.ID) + " 上报成功" + (outcome.result.bAwardPrize ? "，自动发奖 " + Number(outcome.result.awardValue || 0) : ""));
+    qlog("广告", (task.Name || task.ID) + " 上报成功" + (outcome.result.bAwardPrize ? "，自动发奖 " + Number(outcome.result.awardValue || 0) : "，未自动发奖") + " 字段[" + Object.keys(outcome.result).join(",") + "]");
     return outcome;
 }
 
