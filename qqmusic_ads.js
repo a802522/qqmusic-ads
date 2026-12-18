@@ -8,6 +8,7 @@
 //2026/12/19  00:41  弹窗非即时（60 秒节流致错位）→ 改内容变化才弹，弹窗带捕获时刻
 //2026/12/19  00:47  真机 302004 任务广告位 qz_gdt header/body 均无 → 加响应 cookie 诊断
 //2026/12/19  00:54  真机 95 项全空填充；响应 cookie 是不透明令牌非键值对 → 诊断脱敏；加同广告位跳过/单轮3广告位/全空冷却30分钟
+//2026/12/19  01:01  原生能播广告 → 脚本请求差异；模板深拷贝不污染存档，同广告位 A/B 原样重放 vs 现逻辑
 /*
 @Name：QQ音乐 广告任务专用
 @说明：只跑广告任务（看视频得金币 / 翻倍 / 翻卡 / 限时下载等 1003/8003 类型），
@@ -157,6 +158,8 @@ async function capture() {
                 const gdtWhere = new Date().toTimeString().slice(0, 8) + " 捕获，广告位 " + (channel || "未知") + "，qz_gdt header：" + (headerCookie.qz_gdt ? "有" : "无") + " body：" + (bodyCookie.qz_gdt ? "有" : "无");
                 qlog("广告", "请求模板已保存，" + gdtWhere);
                 qlog("广告", "cookie 键名 header[" + Object.keys(headerCookie).join(",") + "] body[" + Object.keys(bodyCookie).join(",") + "]");
+                const qk = read(QK, null);
+                if (qk && qk.ad_cooldown_until) { delete qk.ad_cooldown_until; write(QK, qk); }   // 新捕获解除空填充冷却，立即复测
                 if (notifyTpl) $notify("QQ音乐广告", "广告模板已获取", gdtWhere);
             }
         } catch (e) {}
@@ -439,53 +442,59 @@ async function getAdToken(data, config) {
     // 优先用同广告位捕获的模板；没有才退回最近一次捕获的通用模板（准确性打折，日志会标明）
     const perChannel = saved.templates && saved.templates[config.channel];
     const tpl = perChannel || saved;
-    const body = tpl.body;
-    body.last_pull_time = body.time || Date.now();
-    body.time = Date.now();
-    body.seq = Array.from({ length: 32 }, () => "0123456789abcdef"[Math.floor(Math.random() * 16)]).join("");
-    if (!body.user_info) body.user_info = {};
-    body.user_info.id = String(data.uin);
-    body.msg_ad_req_info.ad_channel_id = Number(config.channel);
     const defaultSources = { "302004": 10010, "302017": 4001101, "302035": 10010, "302055": 3001101 };
     const source = config.source || defaultSources[config.channel] || null;
-    body.msg_ad_req_info.custom_param = JSON.stringify({ pkg_name_resources: "", source_id: source, ad_purchase_info: "" });
-    const adCookie = mergeCookie(mergeCookie(mergeCookie(data.cookie || "", saved.cookie || {}), tpl.cookie || {}), cookieStringMap(typeof body.cookie === "string" ? body.cookie : ""));
-    const response = await fetchJSON(AD, body, adCookie, tpl.headers);
-    qlog("广告", "请求身份：" + (tpl.headers ? "已捕获原生头" : "内置原生头") + "，广告位 " + config.channel + "，模板：" + (perChannel ? "同广告位" : "通用（非同广告位捕获）") + "，cookie 含 qz_gdt：" + (/(^|;\s*)qz_gdt=/.test(adCookie) ? "有" : "无"));
-    if (response.cookie) {
-        qlog("广告", "响应 cookie 含 qz_gdt：" + (String(response.cookie).indexOf("qz_gdt") !== -1 ? "有" : "无") + "，长度 " + String(response.cookie).length);
-        tpl.body.cookie = response.cookie;
-        if (perChannel) saved.templates[config.channel] = tpl;
-        else saved.body.cookie = response.cookie;
-        write(QA, saved);
-    }
-    const positions = response.rpt_msg_pos_ad_info || [];
-    for (const position of positions) {
-        for (const ad of position.rpt_msg_ad_info || []) {
-            const token = ad.base && ad.base.verify_str;
-            if (!token) continue;
-            let custom = ad.custom_param || {};
-            if (typeof custom === "string") {
-                try { custom = JSON.parse(custom); } catch (e) { custom = {}; }
-            }
-            const gold = custom.vip_earning_gold || ad.ui && ad.ui.vip_earning_gold || 0;
-            qlog("广告", "取牌成功，广告位 " + config.channel + (gold ? "，奖励 " + gold : ""));
-            return { token, gold };
+    // A/B：同广告位先原样重放捕获请求（只刷新 time/seq），空填充再走现逻辑，定位请求差异
+    const variants = perChannel ? ["原样重放", "现逻辑"] : ["现逻辑"];
+    let lastDetail = "";
+    for (const variant of variants) {
+        const body = JSON.parse(JSON.stringify(tpl.body));
+        body.last_pull_time = body.time || Date.now();
+        body.time = Date.now();
+        body.seq = Array.from({ length: 32 }, () => "0123456789abcdef"[Math.floor(Math.random() * 16)]).join("");
+        let adCookie;
+        if (variant === "原样重放") {
+            adCookie = mergeCookie("", tpl.cookie || {});
+        } else {
+            if (!body.user_info) body.user_info = {};
+            body.user_info.id = String(data.uin);
+            body.msg_ad_req_info.ad_channel_id = Number(config.channel);
+            body.msg_ad_req_info.custom_param = JSON.stringify({ pkg_name_resources: "", source_id: source, ad_purchase_info: "" });
+            if (tpl.resp_cookie) body.cookie = tpl.resp_cookie;
+            adCookie = mergeCookie(mergeCookie(data.cookie || "", saved.cookie || {}), tpl.cookie || {});
         }
+        const response = await fetchJSON(AD, body, adCookie, tpl.headers);
+        qlog("广告", "请求身份：" + variant + "，" + (tpl.headers ? "已捕获原生头" : "内置原生头") + "，广告位 " + config.channel + "，模板：" + (perChannel ? "同广告位" : "通用（非同广告位捕获）"));
+        if (response.cookie) {
+            qlog("广告", "响应 cookie 含 qz_gdt：" + (String(response.cookie).indexOf("qz_gdt") !== -1 ? "有" : "无") + "，长度 " + String(response.cookie).length);
+            tpl.resp_cookie = response.cookie;
+            if (perChannel) saved.templates[config.channel] = tpl;
+            else saved.resp_cookie = response.cookie;
+            write(QA, saved);
+        }
+        const positions = response.rpt_msg_pos_ad_info || [];
+        for (const position of positions) {
+            for (const ad of position.rpt_msg_ad_info || []) {
+                const token = ad.base && ad.base.verify_str;
+                if (!token) continue;
+                let custom = ad.custom_param || {};
+                if (typeof custom === "string") {
+                    try { custom = JSON.parse(custom); } catch (e) { custom = {}; }
+                }
+                const gold = custom.vip_earning_gold || ad.ui && ad.ui.vip_earning_gold || 0;
+                qlog("广告", "取牌成功（" + variant + "），广告位 " + config.channel + (gold ? "，奖励 " + gold : ""));
+                return { token, gold };
+            }
+        }
+        lastDetail = positions.map(p => "pos=" + (p.pos_id || "?") + ",ret=" + (p.ret === undefined ? "?" : p.ret) + ",ads=" + (p.rpt_msg_ad_info || []).length + (p.msg ? ",msg=" + p.msg : "")).join("|") || "ret=" + response.ret + ",msg=" + (response.msg || "无广告位");
+        qlog("广告", "空填充（" + variant + "）：" + lastDetail);
     }
-    const detail = positions.map(p => "pos=" + (p.pos_id || "?") + ",ret=" + (p.ret === undefined ? "?" : p.ret) + ",ads=" + (p.rpt_msg_ad_info || []).length + (p.msg ? ",msg=" + p.msg : "")).join("|") || "ret=" + response.ret + ",msg=" + (response.msg || "无广告位");
-    qlog("广告", "空填充：" + detail);
-    // 每天第一次空填充时推一条诊断，便于判断「无库存」还是「请求被拒」
     const todayKey = new Date().toDateString();
     if (data.ad_diag !== todayKey) {
         data.ad_diag = todayKey;
-        const meta = "广告位 " + config.channel
-            + " | 模板头 " + Object.keys(saved.headers || {}).length + " 项"
-            + " | 模板时间 " + (saved.saved_at ? new Date(saved.saved_at).toLocaleString("zh-CN", { hour12: false }) : "?")
-            + " | " + detail;
-        $notify("QQ音乐-广告无填充", "ret=" + response.ret + " msg=" + (response.msg || "无广告位"), meta);
+        $notify("QQ音乐-广告无填充", "广告位 " + config.channel, lastDetail);
     }
-    throw new Error("广告位未返回有效令牌：" + detail);
+    throw new Error("广告位未返回有效令牌：" + lastDetail);
 }
 
 function taskResult(response) {
