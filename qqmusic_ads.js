@@ -7,6 +7,7 @@
 //2026/12/19  00:37  模板按广告位分存，取广告优先同广告位模板；弹窗报捕获广告位号
 //2026/12/19  00:41  弹窗非即时（60 秒节流致错位）→ 改内容变化才弹，弹窗带捕获时刻
 //2026/12/19  00:47  真机 302004 任务广告位 qz_gdt header/body 均无 → 加响应 cookie 诊断
+//2026/12/19  00:54  真机 95 项全空填充；响应 cookie 是不透明令牌非键值对 → 诊断脱敏；加同广告位跳过/单轮3广告位/全空冷却30分钟
 /*
 @Name：QQ音乐 广告任务专用
 @说明：只跑广告任务（看视频得金币 / 翻倍 / 翻卡 / 限时下载等 1003/8003 类型），
@@ -452,8 +453,7 @@ async function getAdToken(data, config) {
     const response = await fetchJSON(AD, body, adCookie, tpl.headers);
     qlog("广告", "请求身份：" + (tpl.headers ? "已捕获原生头" : "内置原生头") + "，广告位 " + config.channel + "，模板：" + (perChannel ? "同广告位" : "通用（非同广告位捕获）") + "，cookie 含 qz_gdt：" + (/(^|;\s*)qz_gdt=/.test(adCookie) ? "有" : "无"));
     if (response.cookie) {
-        const respCookie = cookieStringMap(response.cookie);
-        qlog("广告", "响应 cookie 含 qz_gdt：" + (respCookie.qz_gdt ? "有" : "无") + "，键名[" + Object.keys(respCookie).join(",") + "]");
+        qlog("广告", "响应 cookie 含 qz_gdt：" + (String(response.cookie).indexOf("qz_gdt") !== -1 ? "有" : "无") + "，长度 " + String(response.cookie).length);
         tpl.body.cookie = response.cookie;
         if (perChannel) saved.templates[config.channel] = tpl;
         else saved.body.cookie = response.cookie;
@@ -561,6 +561,7 @@ async function run() {
     // 运行锁：单轮可能跑数分钟（全量查询+最多40次上报），锁窗须大于单轮时长，
     // 否则每分钟 cron 会在上一轮未结束时再起一轮、重复上报。异常退出未清锁时最多阻塞 10 分钟。
     if (Date.now() - lock < 10 * 60 * 1000) return;
+    if (Date.now() < Number(data.ad_cooldown_until || 0)) return;   // 全空冷却中，静默跳过防频控
     $prefs.setValueForKey(String(Date.now()), "qqmusic_ad_lock");
     qlog("广告", "广告任务启动");
     const today = new Date().toDateString();
@@ -578,11 +579,15 @@ async function run() {
         const queue = await queryAdTasks(data);
         qlog("广告", "可做广告任务 " + queue.length + " 项");
         const queued = {};
+        const emptyChannels = {};
         for (const t of queue) queued[t._actID + ":" + t.ID] = true;
         for (let idx = 0; idx < queue.length && stats.ok < AD_MAX_PER_RUN; idx++) {
             const task = queue[idx];
             if (!task || taskDone(task) || excludedTask(task)) continue;
-            if (!adConfig(task)) continue;
+            const cfg0 = adConfig(task);
+            if (!cfg0) continue;
+            if (emptyChannels[cfg0.channel]) { stats.empty++; continue; }   // 同广告位已空填充，本轮不再打
+            if (Object.keys(emptyChannels).length >= 3) break;   // 单轮最多试 3 个广告位
             const maxTry = Math.min(AD_TASK_LIMIT, Math.max(1, Number(task.TaskMaxTimes || 1) - Number(task.TaskFinishTime || 0)));
             for (let k = 0; k < maxTry && stats.ok < AD_MAX_PER_RUN; k++) {
                 stats.tried++;
@@ -593,6 +598,7 @@ async function run() {
                     const text = errText(e);
                     if (/广告模板|无广告位|广告位未返回有效令牌|广告位未返回/.test(text)) {
                         stats.empty++;
+                        emptyChannels[cfg0.channel] = true;
                         qlog("广告跳过", (task.Name || task.ID) + "：" + text);
                         break;   // 该广告位无填充 → 换下一个任务
                     }
@@ -615,6 +621,7 @@ async function run() {
     } catch (e) {
         qlog("广告失败", "主流程异常：" + errText(e));
     } finally {
+        if (stats.ok === 0 && stats.empty > 0) data.ad_cooldown_until = Date.now() + 30 * 60 * 1000;   // 全空冷却 30 分钟
         qlog("广告", "结束：成功 " + stats.ok + " 次 +" + stats.coins + " 金币，空填充 " + stats.empty + "，失败 " + stats.fail);
         // 持久化 doubleCache / ad_diag：不写回的话翻倍缓存每分钟重查、
         // 「无填充」诊断每分钟重复弹（原版 data 只在续期时写回）。
